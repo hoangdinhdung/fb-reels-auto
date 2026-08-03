@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FB Reels Auto</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="panel">
+    <h1>FB Reels Auto</h1>
+    <p class="status" id="statusText">Loading...</p>
+
+    <label class="switch row">
+      <input type="checkbox" id="enabledToggle" />
+      <span class="slider"></span>
+      <span class="label-text" id="toggleLabel">Off</span>
+    </label>
+
+    <label class="switch row">
+      <input type="checkbox" id="skipAdsToggle" />
+      <span class="slider"></span>
+      <span class="label-text">Skip ads</span>
+    </label>
+
+    <label class="switch row">
+      <input type="checkbox" id="soundToggle" />
+      <span class="slider"></span>
+      <span class="label-text" id="soundLabel">Sound on</span>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Max duration (seconds)</span>
+      <input type="number" id="maxDurationInput" min="5" max="600" step="1" />
+    </label>
+    <p class="hint-inline" id="durationHint">Skip reels that are 60s or longer.</p>
+
+    <p class="hint">Changes apply immediately. No Facebook reload needed.</p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

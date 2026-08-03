@@ -1,97 +1,552 @@
-console.log("[FB Reels Stable] Started");
+(() => {
+  function removeStalePanels(keep = null) {
+    document.querySelectorAll("#fb-reels-auto-panel").forEach((el) => {
+      if (el !== keep) el.remove();
+    });
+    document.querySelectorAll("#fb-reels-auto-show").forEach((el) => {
+      if (el !== keep) el.remove();
+    });
+  }
 
-let isMoving = false;
-let lastVideo = null;
+  // Re-inject (popup/background) after extension reload: clean duplicates, reuse running instance
+  if (globalThis.__FB_REELS_AUTO__) {
+    removeStalePanels(globalThis.__FB_REELS_AUTO__.getPanelEl?.() || null);
+    globalThis.__FB_REELS_AUTO__.refresh?.();
+    return;
+  }
 
-/**
- * Get CURRENT active video (important fix)
- */
-function getActiveVideo() {
+  const api = {
+    getPanelEl: () => null,
+    refresh: () => {},
+  };
+  globalThis.__FB_REELS_AUTO__ = api;
+  removeStalePanels();
+
+  console.log("[FB Reels] Started");
+
+  const DEFAULT_SETTINGS = {
+    enabled: true,
+    skipAds: true,
+    muted: false,
+    maxDurationSec: 60,
+    panelLeft: null,
+    panelTop: null,
+  };
+
+  let settings = { ...DEFAULT_SETTINGS };
+  let isMoving = false;
+  let watched = new WeakSet();
+  let panelCollapsed = false;
+  let panelEl = null;
+  let showBtnEl = null;
+  let lastHref = location.href;
+  let dragState = null;
+
+  api.getPanelEl = () => panelEl;
+  api.refresh = () => {
+    removeStalePanels(panelEl);
+    renderPanel();
+  };
+
+  function isExtensionContextValid() {
+    try {
+      return Boolean(chrome.runtime?.id);
+    } catch {
+      return false;
+    }
+  }
+
+  function normalizeSettings(raw = {}) {
+    const maxDurationSec = Number(raw.maxDurationSec);
+    const panelLeft = Number(raw.panelLeft);
+    const panelTop = Number(raw.panelTop);
+    return {
+      enabled: raw.enabled !== false,
+      skipAds: raw.skipAds !== false,
+      muted: Boolean(raw.muted),
+      maxDurationSec:
+        Number.isFinite(maxDurationSec) && maxDurationSec >= 5
+          ? Math.min(600, Math.round(maxDurationSec))
+          : DEFAULT_SETTINGS.maxDurationSec,
+      panelLeft: Number.isFinite(panelLeft) ? panelLeft : null,
+      panelTop: Number.isFinite(panelTop) ? panelTop : null,
+    };
+  }
+
+  function isReelsPage() {
+    // Chỉ trang Reels thật: /reels, /reels/..., /reel, /reel/...
+    // Không match News Feed hay URL có chữ "reel" ở query/hash.
+    const path = location.pathname.toLowerCase().replace(/\/+$/, "") || "/";
+    return path === "/reel" || path === "/reels" || path.startsWith("/reel/") || path.startsWith("/reels/");
+  }
+
+  function applyMuteToActiveVideo() {
+    const video = getActiveVideo();
+    if (video) {
+      video.muted = Boolean(settings.muted);
+    }
+  }
+
+  function applySettings(raw) {
+    settings = normalizeSettings(raw);
+    console.log("[FB Reels] settings =", settings);
+    applyMuteToActiveVideo();
+    renderPanel();
+  }
+
+  async function saveSettings(partial) {
+    const next = normalizeSettings({ ...settings, ...partial });
+    settings = next;
+    if (!isExtensionContextValid()) return;
+    await chrome.storage.local.set(next);
+    renderPanel();
+  }
+
+  function loadSettings() {
+    if (!isExtensionContextValid()) return;
+
+    chrome.storage.local.get(DEFAULT_SETTINGS, (data) => {
+      if (!isExtensionContextValid()) return;
+      applySettings(data);
+    });
+  }
+
+  loadSettings();
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (!isExtensionContextValid() || area !== "local") return;
+
+    const next = { ...settings };
+    if (changes.enabled) next.enabled = changes.enabled.newValue;
+    if (changes.skipAds) next.skipAds = changes.skipAds.newValue;
+    if (changes.muted) next.muted = changes.muted.newValue;
+    if (changes.maxDurationSec) next.maxDurationSec = changes.maxDurationSec.newValue;
+    if (changes.panelLeft) next.panelLeft = changes.panelLeft.newValue;
+    if (changes.panelTop) next.panelTop = changes.panelTop.newValue;
+    applySettings(next);
+  });
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!isExtensionContextValid()) return;
+
+    if (message?.type === "SET_SETTINGS") {
+      applySettings(message.settings || {});
+      sendResponse({ ok: true, settings });
+      return true;
+    }
+
+    if (message?.type === "SET_ENABLED") {
+      applySettings({ ...settings, enabled: Boolean(message.enabled) });
+      sendResponse({ ok: true, settings });
+      return true;
+    }
+
+    if (message?.type === "PING") {
+      sendResponse({ ok: true, settings });
+      return true;
+    }
+  });
+
+  function clampPanelPosition(left, top, panel) {
+    const width = panel.offsetWidth || 260;
+    const height = panel.offsetHeight || 180;
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    const maxTop = Math.max(8, window.innerHeight - height - 8);
+    return {
+      left: Math.min(maxLeft, Math.max(8, left)),
+      top: Math.min(maxTop, Math.max(8, top)),
+    };
+  }
+
+  function applyPanelPosition(panel) {
+    if (settings.panelLeft != null && settings.panelTop != null) {
+      const pos = clampPanelPosition(settings.panelLeft, settings.panelTop, panel);
+      panel.style.left = `${pos.left}px`;
+      panel.style.top = `${pos.top}px`;
+      panel.style.right = "auto";
+    } else {
+      panel.style.left = "auto";
+      panel.style.right = "16px";
+      panel.style.top = "16px";
+    }
+  }
+
+  function enablePanelDrag(panel) {
+    const header = panel.querySelector(".fra-header");
+    if (!header || header.dataset.dragBound === "1") return;
+    header.dataset.dragBound = "1";
+
+    header.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      if (event.target.closest("[data-action]")) return;
+
+      const rect = panel.getBoundingClientRect();
+      dragState = {
+        pointerId: event.pointerId,
+        offsetX: event.clientX - rect.left,
+        offsetY: event.clientY - rect.top,
+      };
+
+      panel.classList.add("fra-dragging");
+      header.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+
+    header.addEventListener("pointermove", (event) => {
+      if (!dragState || dragState.pointerId !== event.pointerId) return;
+
+      const nextLeft = event.clientX - dragState.offsetX;
+      const nextTop = event.clientY - dragState.offsetY;
+      const pos = clampPanelPosition(nextLeft, nextTop, panel);
+
+      panel.style.left = `${pos.left}px`;
+      panel.style.top = `${pos.top}px`;
+      panel.style.right = "auto";
+    });
+
+    const endDrag = async (event) => {
+      if (!dragState || dragState.pointerId !== event.pointerId) return;
+
+      panel.classList.remove("fra-dragging");
+      dragState = null;
+
+      const rect = panel.getBoundingClientRect();
+      const pos = clampPanelPosition(rect.left, rect.top, panel);
+      await saveSettings({ panelLeft: pos.left, panelTop: pos.top });
+    };
+
+    header.addEventListener("pointerup", endDrag);
+    header.addEventListener("pointercancel", endDrag);
+  }
+
+  function ensurePanel() {
+    // Bug fix: panel gắn vào documentElement, không dùng body.contains
+    if (panelEl?.isConnected) {
+      removeStalePanels(panelEl);
+      return panelEl;
+    }
+
+    removeStalePanels();
+
+    panelEl = document.createElement("div");
+    panelEl.id = "fb-reels-auto-panel";
+    panelEl.innerHTML = `
+      <div class="fra-header">
+        <h2 class="fra-title">FB Reels Auto</h2>
+        <div class="fra-actions">
+          <button type="button" class="fra-icon-btn" data-action="toggle" title="Collapse/Expand">–</button>
+          <button type="button" class="fra-icon-btn" data-action="hide" title="Hide panel">×</button>
+        </div>
+      </div>
+      <div class="fra-body">
+        <p class="fra-status" data-role="status">Loading...</p>
+        <label class="fra-row">
+          <input type="checkbox" data-role="enabled" />
+          <span class="fra-slider"></span>
+          <span data-role="enabled-label">Off</span>
+        </label>
+        <label class="fra-row">
+          <input type="checkbox" data-role="skipAds" />
+          <span class="fra-slider"></span>
+          <span>Skip ads</span>
+        </label>
+        <label class="fra-row">
+          <input type="checkbox" data-role="sound" />
+          <span class="fra-slider"></span>
+          <span data-role="sound-label">Sound on</span>
+        </label>
+        <label class="fra-field">
+          <span class="fra-field-label">Max duration (seconds)</span>
+          <input type="number" min="5" max="600" step="1" data-role="maxDuration" />
+        </label>
+        <p class="fra-hint" data-role="duration-hint">Skip reels that are 60s or longer.</p>
+      </div>
+    `;
+
+    (document.body || document.documentElement).appendChild(panelEl);
+    enablePanelDrag(panelEl);
+
+    panelEl.addEventListener("click", async (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+
+      const actionBtn = target.closest("[data-action]");
+      if (actionBtn) {
+        const action = actionBtn.getAttribute("data-action");
+        if (action === "toggle") {
+          panelCollapsed = !panelCollapsed;
+          renderPanel();
+        }
+        if (action === "hide") {
+          panelEl.dataset.userHidden = "1";
+          renderPanel();
+        }
+        return;
+      }
+    });
+
+    panelEl.querySelector('[data-role="enabled"]').addEventListener("change", (e) => {
+      saveSettings({ enabled: e.target.checked });
+    });
+
+    panelEl.querySelector('[data-role="skipAds"]').addEventListener("change", (e) => {
+      saveSettings({ skipAds: e.target.checked });
+    });
+
+    panelEl.querySelector('[data-role="sound"]').addEventListener("change", (e) => {
+      saveSettings({ muted: !e.target.checked });
+    });
+
+    panelEl.querySelector('[data-role="maxDuration"]').addEventListener("change", (e) => {
+      saveSettings({ maxDurationSec: Number(e.target.value) });
+    });
+
+    return panelEl;
+  }
+
+  function destroyPanel() {
+    removeStalePanels();
+    panelEl = null;
+    showBtnEl = null;
+  }
+
+  function ensureShowButton() {
+    if (showBtnEl?.isConnected) return showBtnEl;
+
+    document.querySelectorAll("#fb-reels-auto-show").forEach((el) => el.remove());
+
+    showBtnEl = document.createElement("button");
+    showBtnEl.id = "fb-reels-auto-show";
+    showBtnEl.type = "button";
+    showBtnEl.textContent = "FB Reels Auto";
+    showBtnEl.title = "Show settings panel";
+    showBtnEl.addEventListener("click", () => {
+      if (panelEl) {
+        panelEl.dataset.userHidden = "0";
+      }
+      renderPanel();
+    });
+
+    (document.body || document.documentElement).appendChild(showBtnEl);
+    return showBtnEl;
+  }
+
+  function renderPanel() {
+    const onReels = isReelsPage();
+
+    // Không phải trang Reels → gỡ panel khỏi DOM hẳn
+    if (!onReels) {
+      destroyPanel();
+      return;
+    }
+
+    const panel = ensurePanel();
+    const userHidden = panel.dataset.userHidden === "1";
+    const shouldShow = !userHidden;
+
+    panel.classList.toggle("fra-hidden", !shouldShow);
+    panel.classList.toggle("fra-collapsed", panelCollapsed);
+    panel.style.display = shouldShow ? "block" : "none";
+    applyPanelPosition(panel);
+
+    const showBtn = ensureShowButton();
+    showBtn.style.display = shouldShow ? "none" : "inline-flex";
+    // Keep reopen button near last panel position when possible
+    if (!shouldShow && settings.panelLeft != null && settings.panelTop != null) {
+      showBtn.style.left = `${Math.max(8, settings.panelLeft)}px`;
+      showBtn.style.top = `${Math.max(8, settings.panelTop)}px`;
+      showBtn.style.right = "auto";
+    } else if (!shouldShow) {
+      showBtn.style.left = "auto";
+      showBtn.style.right = "16px";
+      showBtn.style.top = "16px";
+    }
+
+    const enabledInput = panel.querySelector('[data-role="enabled"]');
+    const skipAdsInput = panel.querySelector('[data-role="skipAds"]');
+    const soundInput = panel.querySelector('[data-role="sound"]');
+    const maxDurationInput = panel.querySelector('[data-role="maxDuration"]');
+    const enabledLabel = panel.querySelector('[data-role="enabled-label"]');
+    const soundLabel = panel.querySelector('[data-role="sound-label"]');
+    const status = panel.querySelector('[data-role="status"]');
+    const durationHint = panel.querySelector('[data-role="duration-hint"]');
+    const toggleBtn = panel.querySelector('[data-action="toggle"]');
+
+    enabledInput.checked = settings.enabled;
+    skipAdsInput.checked = settings.skipAds;
+    soundInput.checked = !settings.muted;
+    maxDurationInput.value = String(settings.maxDurationSec);
+    enabledLabel.textContent = settings.enabled ? "On" : "Off";
+    soundLabel.textContent = settings.muted ? "Sound off" : "Sound on";
+    durationHint.textContent = `Skip reels that are ${settings.maxDurationSec}s or longer.`;
+    status.textContent = settings.enabled
+      ? "Auto is running on Reels."
+      : "Auto is off. You can watch manually.";
+    toggleBtn.textContent = panelCollapsed ? "+" : "–";
+  }
+
+  function watchSpaNavigation() {
+    const syncRoute = () => {
+      if (location.href === lastHref) return;
+      const wasReels = /\/reels?(\/|$)/i.test(new URL(lastHref).pathname);
+      const nowReels = isReelsPage();
+      lastHref = location.href;
+
+      // Chỉ reset ẩn khi mới vào lại trang Reels
+      if (panelEl && !wasReels && nowReels) {
+        panelEl.dataset.userHidden = "0";
+      }
+      renderPanel();
+    };
+
+    window.addEventListener("popstate", syncRoute);
+    setInterval(syncRoute, 800);
+  }
+
+  function getActiveVideo() {
     const videos = [...document.querySelectorAll("video")];
 
-    return videos.find(v =>
-        v.offsetParent !== null &&
-        v.readyState > 0 &&
-        !v.paused
-    ) || videos[0];
-}
+    let playing = videos.find((v) => !v.paused && v.readyState >= 2);
 
-/**
- * Detect ads
- */
-function isSponsored() {
+    if (playing) return playing;
+
+    return videos.sort((a, b) => b.currentTime - a.currentTime)[0] || null;
+  }
+
+  const SPONSORED_MARKERS = [
+    // Vietnamese
+    "Được tài trợ",
+    "Quảng cáo",
+    "Nội dung tài trợ",
+    "Bài viết được tài trợ",
+    "Hợp tác trả phí",
+    "Đối tác trả phí",
+    "Được đề xuất bởi",
+    // English
+    "Sponsored",
+    "Advertisement",
+    "Paid partnership",
+    "Paid partnership with",
+    "Promoted",
+    "Suggested for you",
+    "Ad ·",
+    "Ad",
+    "Sponsored ·",
+  ];
+
+  function isSponsored() {
     const text = document.body.innerText || "";
-    return (
-        text.includes("Sponsored") ||
-        text.includes("Được tài trợ") ||
-        text.includes("Quảng cáo") || 
-        text.includes("Ad")
-    );
-}
+    return SPONSORED_MARKERS.some((marker) => text.includes(marker));
+  }
 
-/**
- * Next reel (robust click + fallback)
- */
-function nextReel() {
+  function isTooLong(video) {
+    const duration = video.duration;
+    return (
+      Number.isFinite(duration) &&
+      duration > 0 &&
+      duration >= settings.maxDurationSec
+    );
+  }
+
+  async function ensurePlaying(video) {
+    if (!video) return;
+
+    video.muted = Boolean(settings.muted);
+
+    if (video.paused) {
+      try {
+        await video.play();
+      } catch {}
+    }
+  }
+
+  function nextReel() {
     if (isMoving) return;
+
     isMoving = true;
 
-    console.log("[FB Reels] NEXT");
+    console.log("NEXT");
 
     const btn =
-        document.querySelector('[aria-label="Next Card"]');
+      document.querySelector('[aria-label="Thẻ tiếp theo"]') ||
+      document.querySelector('[aria-label="Next Card"]') ||
+      document.querySelector('[aria-label="Next reel"]');
 
     if (btn) {
-        btn.dispatchEvent(
-            new MouseEvent("click", {
-                bubbles: true,
-                cancelable: true,
-                view: window
-            })
-        );
-    } else {
-        // fallback
-        window.scrollBy(0, window.innerHeight);
+      btn.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+        })
+      );
+
+      btn.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+        })
+      );
+
+      btn.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+        })
+      );
     }
 
     setTimeout(() => {
-        isMoving = false;
-    }, 2000);
-}
+      isMoving = false;
+    }, 1200);
+  }
 
-/**
- * Main loop (NO mutation attach)
- */
-setInterval(() => {
+  setInterval(async () => {
+    if (!isExtensionContextValid()) return;
+    if (!settings.enabled) return;
+    if (!isReelsPage()) return;
+
     const video = getActiveVideo();
+
     if (!video) return;
 
-    lastVideo = video;
+    await ensurePlaying(video);
 
-    // force play
-    if (video.paused) {
-        video.play().catch(() => {});
+    if (settings.skipAds && isSponsored()) {
+      console.log("[FB Reels] SKIP sponsored");
+      nextReel();
+      return;
     }
 
-    video.muted = false;
+    if (isTooLong(video)) {
+      console.log(
+        "[FB Reels] SKIP long video",
+        video.duration.toFixed(1) + "s",
+        ">=",
+        settings.maxDurationSec + "s"
+      );
+      nextReel();
+      return;
+    }
 
-    // skip ads instantly
-    if (isSponsored()) {
-        console.log("[FB Reels] AD → SKIP");
+    if (!watched.has(video)) {
+      watched.add(video);
+
+      video.addEventListener("ended", () => {
+        if (!isExtensionContextValid() || !settings.enabled) return;
+
+        console.log("ENDED");
+
         nextReel();
-        return;
+
+        watched.delete(video);
+      });
     }
+  }, 500);
 
-    const remain = video.duration - video.currentTime;
-
-    // stable trigger (ONLY ONCE)
-    if (
-        Number.isFinite(remain) &&
-        remain > 0 &&
-        remain < 0.4
-    ) {
-        console.log("[FB Reels] NEXT by time");
-        nextReel();
-    }
-
-}, 300);
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      renderPanel();
+      watchSpaNavigation();
+    });
+  } else {
+    renderPanel();
+    watchSpaNavigation();
+  }
+})();

@@ -1,12 +1,22 @@
 {
   "manifest_version": 3,
   "name": "FB Reels Stable Auto",
-  "version": "2.0.0",
+  "version": "2.6.2",
+  "description": "Tự động phát Facebook Reels, skip quảng cáo và video dài. Panel cấu hình tự hiện trên trang Reels.",
+  "permissions": ["storage", "scripting", "tabs"],
   "host_permissions": ["*://*.facebook.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "FB Reels Auto",
+    "default_popup": "popup.html"
+  },
   "content_scripts": [
     {
       "matches": ["*://*.facebook.com/*"],
       "js": ["content.js"],
+      "css": ["overlay.css"],
       "run_at": "document_idle"
     }
   ]
