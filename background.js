@@ -3,6 +3,7 @@ const DEFAULT_SETTINGS = {
   skipAds: true,
   muted: false,
   humanDelay: true,
+  translateAudio: false,
   maxDurationSec: 60,
 };
 
@@ -13,6 +14,7 @@ function normalizeSettings(raw = {}) {
     skipAds: raw.skipAds !== false,
     muted: Boolean(raw.muted),
     humanDelay: raw.humanDelay !== false,
+    translateAudio: Boolean(raw.translateAudio),
     maxDurationSec:
       Number.isFinite(maxDurationSec) && maxDurationSec >= 5
         ? Math.min(600, Math.round(maxDurationSec))

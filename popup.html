@@ -35,13 +35,19 @@
       <span class="label-text">Human delay</span>
     </label>
 
+    <label class="switch row">
+      <input type="checkbox" id="translateAudioToggle" />
+      <span class="slider"></span>
+      <span class="label-text">Translate audio</span>
+    </label>
+
     <label class="field">
       <span class="field-label">Max duration (seconds)</span>
       <input type="number" id="maxDurationInput" min="5" max="600" step="1" />
     </label>
     <p class="hint-inline" id="durationHint">Skip reels that are 60s or longer.</p>
 
-    <p class="hint">Changes apply immediately. Hotkey on Reels/Search: Alt+R.</p>
+    <p class="hint">Translate audio needs speakers ON + mic permission (experimental mic loopback).</p>
   </main>
   <script src="popup.js"></script>
 </body>

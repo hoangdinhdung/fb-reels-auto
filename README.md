@@ -12,7 +12,7 @@ The extension runs on Facebook pages, keeps the active Reel playing, skips spons
 - Attempts to skip sponsored or advertising content near the active Reel.
 - Extension toolbar icons.
 - Session stats: watched / skipped ads / skipped long videos.
-- Optional human-like random delay before next.
+- Experimental free audio translate via mic loopback + Web Speech → Vietnamese.
 - Quick ON/OFF toggle from the extension popup or the on-page Reels panel.
 - On-page settings panel appears automatically on Facebook Reels and Search.
 - Popup settings for skip ads and max video duration.

@@ -205,7 +205,45 @@
   cursor: pointer;
 }
 
-#fb-reels-auto-show:hover {
-  background: #1f2937;
-  border-color: #22c55e;
+#fb-reels-translate-box {
+  all: initial;
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 2147483645;
+  width: min(720px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid #374151;
+  border-radius: 12px;
+  background: rgba(17, 24, 39, 0.94);
+  color: #f9fafb;
+  font-family: Segoe UI, system-ui, sans-serif;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  display: none;
+}
+
+#fb-reels-translate-box .fra-tr-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #86efac;
+  margin-bottom: 6px;
+}
+
+#fb-reels-translate-box .fra-tr-line {
+  font-size: 13px;
+  line-height: 1.4;
+  margin-bottom: 4px;
+  word-break: break-word;
+}
+
+#fb-reels-translate-box .fra-tr-vi {
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+#fb-reels-translate-box .fra-tr-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #9ca3af;
 }

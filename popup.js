@@ -3,6 +3,7 @@ const DEFAULT_SETTINGS = {
   skipAds: true,
   muted: false,
   humanDelay: true,
+  translateAudio: false,
   maxDurationSec: 60,
 };
 
@@ -10,6 +11,7 @@ const enabledToggle = document.getElementById("enabledToggle");
 const skipAdsToggle = document.getElementById("skipAdsToggle");
 const soundToggle = document.getElementById("soundToggle");
 const humanDelayToggle = document.getElementById("humanDelayToggle");
+const translateAudioToggle = document.getElementById("translateAudioToggle");
 const maxDurationInput = document.getElementById("maxDurationInput");
 const statusText = document.getElementById("statusText");
 const toggleLabel = document.getElementById("toggleLabel");
@@ -23,6 +25,7 @@ function normalizeSettings(raw = {}) {
     skipAds: raw.skipAds !== false,
     muted: Boolean(raw.muted),
     humanDelay: raw.humanDelay !== false,
+    translateAudio: Boolean(raw.translateAudio),
     maxDurationSec:
       Number.isFinite(maxDurationSec) && maxDurationSec >= 5
         ? Math.min(600, Math.round(maxDurationSec))
@@ -35,6 +38,7 @@ function render(settings) {
   skipAdsToggle.checked = settings.skipAds;
   soundToggle.checked = !settings.muted;
   humanDelayToggle.checked = settings.humanDelay;
+  translateAudioToggle.checked = settings.translateAudio;
   maxDurationInput.value = String(settings.maxDurationSec);
   toggleLabel.textContent = settings.enabled ? "On" : "Off";
   soundLabel.textContent = settings.muted ? "Sound off" : "Sound on";
@@ -115,6 +119,10 @@ soundToggle.addEventListener("change", async () => {
 
 humanDelayToggle.addEventListener("change", async () => {
   await saveAndSync({ humanDelay: humanDelayToggle.checked });
+});
+
+translateAudioToggle.addEventListener("change", async () => {
+  await saveAndSync({ translateAudio: translateAudioToggle.checked });
 });
 
 maxDurationInput.addEventListener("change", async () => {

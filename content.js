@@ -6,6 +6,9 @@
     document.querySelectorAll("#fb-reels-auto-show").forEach((el) => {
       if (el !== keep) el.remove();
     });
+    document.querySelectorAll("#fb-reels-translate-box").forEach((el) => {
+      if (el !== keep) el.remove();
+    });
   }
 
   // Re-inject (popup/background) after extension reload: clean duplicates, reuse running instance
@@ -29,6 +32,7 @@
     skipAds: true,
     muted: false,
     humanDelay: true,
+    translateAudio: false,
     maxDurationSec: 60,
     panelLeft: null,
     panelTop: null,
@@ -40,6 +44,7 @@
   let panelCollapsed = false;
   let panelEl = null;
   let showBtnEl = null;
+  let translateBoxEl = null;
   let lastHref = location.href;
   let dragState = null;
   let lastAction = "Idle";
@@ -48,6 +53,13 @@
   let stats = { watched: 0, skipAds: 0, skipLong: 0 };
   const countedReelKeys = new Set();
   let lastWatchCountAt = 0;
+  let speechRecognition = null;
+  let speechStarting = false;
+  let speechActive = false;
+  let lastSpeechText = "";
+  let lastTranslatedText = "";
+  let translateTimer = null;
+  let micStream = null;
 
   api.getPanelEl = () => panelEl;
   api.refresh = () => {
@@ -72,6 +84,7 @@
       skipAds: raw.skipAds !== false,
       muted: Boolean(raw.muted),
       humanDelay: raw.humanDelay !== false,
+      translateAudio: Boolean(raw.translateAudio),
       maxDurationSec:
         Number.isFinite(maxDurationSec) && maxDurationSec >= 5
           ? Math.min(600, Math.round(maxDurationSec))
@@ -97,7 +110,8 @@
   function applyMuteToActiveVideo() {
     const video = getActiveVideo();
     if (video) {
-      video.muted = Boolean(settings.muted);
+      // Translate audio needs speakers on for mic loopback
+      video.muted = settings.translateAudio ? false : Boolean(settings.muted);
     }
   }
 
@@ -106,6 +120,7 @@
     console.log("[FB Reels] settings =", settings);
     applyMuteToActiveVideo();
     renderPanel();
+    syncTranslateAudio();
   }
 
   async function saveSettings(partial) {
@@ -135,6 +150,7 @@
     if (changes.skipAds) next.skipAds = changes.skipAds.newValue;
     if (changes.muted) next.muted = changes.muted.newValue;
     if (changes.humanDelay) next.humanDelay = changes.humanDelay.newValue;
+    if (changes.translateAudio) next.translateAudio = changes.translateAudio.newValue;
     if (changes.maxDurationSec) next.maxDurationSec = changes.maxDurationSec.newValue;
     if (changes.panelLeft) next.panelLeft = changes.panelLeft.newValue;
     if (changes.panelTop) next.panelTop = changes.panelTop.newValue;
@@ -277,6 +293,12 @@
           <span class="fra-slider"></span>
           <span>Human delay</span>
         </label>
+        <label class="fra-row">
+          <input type="checkbox" data-role="translateAudio" />
+          <span class="fra-slider"></span>
+          <span>Translate audio</span>
+        </label>
+        <p class="fra-hint">Audio translate uses mic loopback (speakers on + mic). Experimental.</p>
         <label class="fra-field">
           <span class="fra-field-label">Max duration (seconds)</span>
           <input type="number" min="5" max="600" step="1" data-role="maxDuration" />
@@ -324,6 +346,10 @@
       saveSettings({ humanDelay: e.target.checked });
     });
 
+    panelEl.querySelector('[data-role="translateAudio"]').addEventListener("change", (e) => {
+      saveSettings({ translateAudio: e.target.checked });
+    });
+
     panelEl.querySelector('[data-role="maxDuration"]').addEventListener("change", (e) => {
       saveSettings({ maxDurationSec: Number(e.target.value) });
     });
@@ -343,6 +369,8 @@
     removeStalePanels();
     panelEl = null;
     showBtnEl = null;
+    translateBoxEl = null;
+    stopTranslateAudio();
   }
 
   function ensureShowButton() {
@@ -401,6 +429,7 @@
     const skipAdsInput = panel.querySelector('[data-role="skipAds"]');
     const soundInput = panel.querySelector('[data-role="sound"]');
     const humanDelayInput = panel.querySelector('[data-role="humanDelay"]');
+    const translateAudioInput = panel.querySelector('[data-role="translateAudio"]');
     const maxDurationInput = panel.querySelector('[data-role="maxDuration"]');
     const enabledLabel = panel.querySelector('[data-role="enabled-label"]');
     const soundLabel = panel.querySelector('[data-role="sound-label"]');
@@ -414,6 +443,7 @@
     skipAdsInput.checked = settings.skipAds;
     soundInput.checked = !settings.muted;
     if (humanDelayInput) humanDelayInput.checked = settings.humanDelay;
+    if (translateAudioInput) translateAudioInput.checked = settings.translateAudio;
     maxDurationInput.value = String(settings.maxDurationSec);
     enabledLabel.textContent = settings.enabled ? "On" : "Off";
     soundLabel.textContent = settings.muted ? "Sound off" : "Sound on";
@@ -489,6 +519,7 @@
         panelEl.dataset.userHidden = "0";
       }
       renderPanel();
+      syncTranslateAudio();
     };
 
     window.addEventListener("popstate", syncRoute);
@@ -618,7 +649,7 @@
   async function ensurePlaying(video) {
     if (!video) return;
 
-    video.muted = Boolean(settings.muted);
+    video.muted = settings.translateAudio ? false : Boolean(settings.muted);
 
     if (video.paused) {
       try {
@@ -809,5 +840,200 @@
     renderPanel();
     watchSpaNavigation();
     bindHotkeys();
+  }
+
+  function ensureTranslateBox() {
+    if (translateBoxEl?.isConnected) return translateBoxEl;
+    document.querySelectorAll("#fb-reels-translate-box").forEach((el) => el.remove());
+
+    translateBoxEl = document.createElement("div");
+    translateBoxEl.id = "fb-reels-translate-box";
+    translateBoxEl.innerHTML = `
+      <div class="fra-tr-title">Audio → VI</div>
+      <div class="fra-tr-line" data-role="speech">Speech: —</div>
+      <div class="fra-tr-line fra-tr-vi" data-role="vi">VI: —</div>
+      <div class="fra-tr-hint">Tip: speakers ON, mic can hear the room. Experimental.</div>
+    `;
+    (document.body || document.documentElement).appendChild(translateBoxEl);
+    return translateBoxEl;
+  }
+
+  function updateTranslateBox(speech, vi, stateText) {
+    if (!settings.translateAudio || !isReelsPage()) {
+      if (translateBoxEl) {
+        translateBoxEl.style.display = "none";
+      }
+      return;
+    }
+
+    const box = ensureTranslateBox();
+    box.style.display = "block";
+    const speechEl = box.querySelector('[data-role="speech"]');
+    const viEl = box.querySelector('[data-role="vi"]');
+    if (speechEl) speechEl.textContent = `Speech: ${speech || stateText || "—"}`;
+    if (viEl) viEl.textContent = `VI: ${vi || "—"}`;
+  }
+
+  async function translateToVietnamese(text) {
+    const q = String(text || "").trim();
+    if (!q) return "";
+
+    const url =
+      "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=vi&dt=t&q=" +
+      encodeURIComponent(q);
+
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("translate failed");
+    const data = await res.json();
+    return (data?.[0] || []).map((part) => part?.[0] || "").join("").trim();
+  }
+
+  function queueTranslate(text) {
+    lastSpeechText = text;
+    updateTranslateBox(text, lastTranslatedText, "Translating...");
+    setLastAction("Speech heard");
+
+    if (translateTimer) clearTimeout(translateTimer);
+    translateTimer = setTimeout(async () => {
+      try {
+        const vi = await translateToVietnamese(text);
+        lastTranslatedText = vi || lastTranslatedText;
+        updateTranslateBox(text, lastTranslatedText);
+        if (vi) setLastAction("Translated");
+      } catch (error) {
+        console.warn("[FB Reels] translate error", error);
+        updateTranslateBox(text, lastTranslatedText, "Translate error");
+        setLastAction("Translate error");
+      }
+    }, 450);
+  }
+
+  async function ensureMicAccess() {
+    if (micStream) return true;
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: false,
+      });
+      // Keep stream alive for permission; recognition uses its own mic path
+      return true;
+    } catch (error) {
+      console.warn("[FB Reels] mic denied", error);
+      setLastAction("Mic denied");
+      updateTranslateBox("", "", "Mic denied");
+      return false;
+    }
+  }
+
+  function stopTranslateAudio() {
+    speechActive = false;
+    speechStarting = false;
+
+    if (speechRecognition) {
+      try {
+        speechRecognition.onend = null;
+        speechRecognition.onerror = null;
+        speechRecognition.onresult = null;
+        speechRecognition.stop();
+      } catch {}
+      speechRecognition = null;
+    }
+
+    if (micStream) {
+      micStream.getTracks().forEach((t) => t.stop());
+      micStream = null;
+    }
+
+    if (translateBoxEl) {
+      translateBoxEl.style.display = "none";
+    }
+  }
+
+  async function startTranslateAudio() {
+    if (speechActive || speechStarting) return;
+    if (!isReelsPage()) return;
+
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      setLastAction("Speech API unsupported");
+      updateTranslateBox("", "", "Speech API unsupported");
+      return;
+    }
+
+    speechStarting = true;
+    const ok = await ensureMicAccess();
+    if (!ok) {
+      speechStarting = false;
+      await saveSettings({ translateAudio: false });
+      return;
+    }
+
+    applyMuteToActiveVideo();
+
+    speechRecognition = new Recognition();
+    speechRecognition.continuous = true;
+    speechRecognition.interimResults = true;
+    speechRecognition.lang = "auto";
+    // Some Chrome builds ignore "auto"; fallback handled on error
+    try {
+      speechRecognition.lang = navigator.language || "en-US";
+    } catch {}
+
+    speechRecognition.onresult = (event) => {
+      let interim = "";
+      let finalText = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const chunk = event.results[i][0]?.transcript || "";
+        if (event.results[i].isFinal) finalText += chunk;
+        else interim += chunk;
+      }
+      if (finalText.trim()) {
+        queueTranslate(finalText.trim());
+      } else if (interim.trim()) {
+        updateTranslateBox(interim.trim(), lastTranslatedText, "Listening...");
+      }
+    };
+
+    speechRecognition.onerror = (event) => {
+      console.warn("[FB Reels] speech error", event.error);
+      if (event.error === "not-allowed") {
+        setLastAction("Mic denied");
+        stopTranslateAudio();
+        saveSettings({ translateAudio: false });
+        return;
+      }
+      setLastAction(`Speech: ${event.error || "error"}`);
+    };
+
+    speechRecognition.onend = () => {
+      speechActive = false;
+      // Chrome often stops continuous recognition; restart while enabled
+      if (settings.translateAudio && isReelsPage()) {
+        setTimeout(() => {
+          if (settings.translateAudio) startTranslateAudio();
+        }, 400);
+      }
+    };
+
+    try {
+      speechRecognition.start();
+      speechActive = true;
+      speechStarting = false;
+      setLastAction("Listening (mic loopback)");
+      updateTranslateBox(lastSpeechText, lastTranslatedText, "Listening...");
+    } catch (error) {
+      speechStarting = false;
+      speechActive = false;
+      console.warn("[FB Reels] speech start failed", error);
+      setLastAction("Speech start failed");
+    }
+  }
+
+  function syncTranslateAudio() {
+    if (settings.translateAudio && isReelsPage()) {
+      startTranslateAudio();
+    } else {
+      stopTranslateAudio();
+    }
   }
 })();
