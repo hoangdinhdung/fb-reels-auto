@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FB Reels Stable Auto",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "description": "Auto Facebook Reels/Search with icons, session stats, human delay, and on-page settings.",
   "permissions": ["storage", "scripting", "tabs"],
   "host_permissions": ["*://*.facebook.com/*"],

@@ -46,6 +46,8 @@
   let stuckTracker = null;
   let durationWait = null;
   let stats = { watched: 0, skipAds: 0, skipLong: 0 };
+  const countedReelKeys = new Set();
+  let lastWatchCountAt = 0;
 
   api.getPanelEl = () => panelEl;
   api.refresh = () => {
@@ -328,6 +330,8 @@
 
     panelEl.querySelector('[data-role="stats"]').addEventListener("click", () => {
       stats = { watched: 0, skipAds: 0, skipLong: 0 };
+      countedReelKeys.clear();
+      lastWatchCountAt = 0;
       setLastAction("Stats reset");
       renderPanel();
     });
@@ -435,6 +439,31 @@
         statsEl.textContent = `Stats: ${stats.watched} watched · ${stats.skipAds} ads · ${stats.skipLong} long`;
       }
     }
+  }
+
+  function getReelKey(video) {
+    const src = video?.currentSrc || video?.src || "";
+    // Prefer media identity; fallback to coarse position while src is empty
+    if (src) return src.split("?")[0];
+    const t = Number.isFinite(video?.duration) ? video.duration.toFixed(2) : "na";
+    return `${location.pathname}#${t}`;
+  }
+
+  function markWatchedOnce(video) {
+    if (!video || isMoving) return false;
+
+    const key = getReelKey(video);
+    if (!key || countedReelKeys.has(key)) return false;
+
+    // Ignore transient videos during reel transitions
+    if (video.currentTime < 0.5) return false;
+    if (Date.now() - lastWatchCountAt < 1500) return false;
+
+    countedReelKeys.add(key);
+    lastWatchCountAt = Date.now();
+    stats.watched += 1;
+    setLastAction("Watching");
+    return true;
   }
 
   function recordStats(reason) {
@@ -758,8 +787,6 @@
 
     if (!watched.has(video)) {
       watched.add(video);
-      stats.watched += 1;
-      setLastAction("Watching");
 
       video.addEventListener("ended", () => {
         if (!isExtensionContextValid() || !settings.enabled) return;
@@ -768,6 +795,8 @@
         watched.delete(video);
       });
     }
+
+    markWatchedOnce(video);
   }, 500);
 
   if (document.readyState === "loading") {
