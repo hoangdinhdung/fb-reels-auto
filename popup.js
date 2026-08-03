@@ -2,12 +2,14 @@ const DEFAULT_SETTINGS = {
   enabled: true,
   skipAds: true,
   muted: false,
+  humanDelay: true,
   maxDurationSec: 60,
 };
 
 const enabledToggle = document.getElementById("enabledToggle");
 const skipAdsToggle = document.getElementById("skipAdsToggle");
 const soundToggle = document.getElementById("soundToggle");
+const humanDelayToggle = document.getElementById("humanDelayToggle");
 const maxDurationInput = document.getElementById("maxDurationInput");
 const statusText = document.getElementById("statusText");
 const toggleLabel = document.getElementById("toggleLabel");
@@ -20,6 +22,7 @@ function normalizeSettings(raw = {}) {
     enabled: raw.enabled !== false,
     skipAds: raw.skipAds !== false,
     muted: Boolean(raw.muted),
+    humanDelay: raw.humanDelay !== false,
     maxDurationSec:
       Number.isFinite(maxDurationSec) && maxDurationSec >= 5
         ? Math.min(600, Math.round(maxDurationSec))
@@ -31,12 +34,13 @@ function render(settings) {
   enabledToggle.checked = settings.enabled;
   skipAdsToggle.checked = settings.skipAds;
   soundToggle.checked = !settings.muted;
+  humanDelayToggle.checked = settings.humanDelay;
   maxDurationInput.value = String(settings.maxDurationSec);
   toggleLabel.textContent = settings.enabled ? "On" : "Off";
   soundLabel.textContent = settings.muted ? "Sound off" : "Sound on";
   durationHint.textContent = `Skip reels that are ${settings.maxDurationSec}s or longer.`;
   statusText.textContent = settings.enabled
-    ? "Auto is running on Facebook Reels."
+    ? "Auto is running on Facebook Reels/Search."
     : "Auto is off. You can watch manually.";
 }
 
@@ -107,6 +111,10 @@ skipAdsToggle.addEventListener("change", async () => {
 
 soundToggle.addEventListener("change", async () => {
   await saveAndSync({ muted: !soundToggle.checked });
+});
+
+humanDelayToggle.addEventListener("change", async () => {
+  await saveAndSync({ humanDelay: humanDelayToggle.checked });
 });
 
 maxDurationInput.addEventListener("change", async () => {

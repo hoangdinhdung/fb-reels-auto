@@ -29,13 +29,19 @@
       <span class="label-text" id="soundLabel">Sound on</span>
     </label>
 
+    <label class="switch row">
+      <input type="checkbox" id="humanDelayToggle" />
+      <span class="slider"></span>
+      <span class="label-text">Human delay</span>
+    </label>
+
     <label class="field">
       <span class="field-label">Max duration (seconds)</span>
       <input type="number" id="maxDurationInput" min="5" max="600" step="1" />
     </label>
     <p class="hint-inline" id="durationHint">Skip reels that are 60s or longer.</p>
 
-    <p class="hint">Changes apply immediately. No Facebook reload needed.</p>
+    <p class="hint">Changes apply immediately. Hotkey on Reels/Search: Alt+R.</p>
   </main>
   <script src="popup.js"></script>
 </body>

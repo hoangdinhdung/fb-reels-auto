@@ -1,16 +1,26 @@
 {
   "manifest_version": 3,
   "name": "FB Reels Stable Auto",
-  "version": "2.6.2",
-  "description": "Tự động phát Facebook Reels, skip quảng cáo và video dài. Panel cấu hình tự hiện trên trang Reels.",
+  "version": "2.8.0",
+  "description": "Auto Facebook Reels/Search with icons, session stats, human delay, and on-page settings.",
   "permissions": ["storage", "scripting", "tabs"],
   "host_permissions": ["*://*.facebook.com/*"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_title": "FB Reels Auto",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
   },
   "content_scripts": [
     {

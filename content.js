@@ -28,6 +28,7 @@
     enabled: true,
     skipAds: true,
     muted: false,
+    humanDelay: true,
     maxDurationSec: 60,
     panelLeft: null,
     panelTop: null,
@@ -41,6 +42,10 @@
   let showBtnEl = null;
   let lastHref = location.href;
   let dragState = null;
+  let lastAction = "Idle";
+  let stuckTracker = null;
+  let durationWait = null;
+  let stats = { watched: 0, skipAds: 0, skipLong: 0 };
 
   api.getPanelEl = () => panelEl;
   api.refresh = () => {
@@ -64,6 +69,7 @@
       enabled: raw.enabled !== false,
       skipAds: raw.skipAds !== false,
       muted: Boolean(raw.muted),
+      humanDelay: raw.humanDelay !== false,
       maxDurationSec:
         Number.isFinite(maxDurationSec) && maxDurationSec >= 5
           ? Math.min(600, Math.round(maxDurationSec))
@@ -74,10 +80,16 @@
   }
 
   function isReelsPage() {
-    // Chỉ trang Reels thật: /reels, /reels/..., /reel, /reel/...
-    // Không match News Feed hay URL có chữ "reel" ở query/hash.
+    // Active on Reels and Search video results
     const path = location.pathname.toLowerCase().replace(/\/+$/, "") || "/";
-    return path === "/reel" || path === "/reels" || path.startsWith("/reel/") || path.startsWith("/reels/");
+    return (
+      path === "/reel" ||
+      path === "/reels" ||
+      path.startsWith("/reel/") ||
+      path.startsWith("/reels/") ||
+      path === "/search" ||
+      path.startsWith("/search/")
+    );
   }
 
   function applyMuteToActiveVideo() {
@@ -120,6 +132,7 @@
     if (changes.enabled) next.enabled = changes.enabled.newValue;
     if (changes.skipAds) next.skipAds = changes.skipAds.newValue;
     if (changes.muted) next.muted = changes.muted.newValue;
+    if (changes.humanDelay) next.humanDelay = changes.humanDelay.newValue;
     if (changes.maxDurationSec) next.maxDurationSec = changes.maxDurationSec.newValue;
     if (changes.panelLeft) next.panelLeft = changes.panelLeft.newValue;
     if (changes.panelTop) next.panelTop = changes.panelTop.newValue;
@@ -240,6 +253,8 @@
       </div>
       <div class="fra-body">
         <p class="fra-status" data-role="status">Loading...</p>
+        <p class="fra-action" data-role="action">Last: Idle</p>
+        <p class="fra-stats" data-role="stats">Stats: 0 watched · 0 ads · 0 long</p>
         <label class="fra-row">
           <input type="checkbox" data-role="enabled" />
           <span class="fra-slider"></span>
@@ -255,11 +270,17 @@
           <span class="fra-slider"></span>
           <span data-role="sound-label">Sound on</span>
         </label>
+        <label class="fra-row">
+          <input type="checkbox" data-role="humanDelay" />
+          <span class="fra-slider"></span>
+          <span>Human delay</span>
+        </label>
         <label class="fra-field">
           <span class="fra-field-label">Max duration (seconds)</span>
           <input type="number" min="5" max="600" step="1" data-role="maxDuration" />
         </label>
         <p class="fra-hint" data-role="duration-hint">Skip reels that are 60s or longer.</p>
+        <p class="fra-hint">Hotkey: Alt+R toggle auto</p>
       </div>
     `;
 
@@ -297,8 +318,18 @@
       saveSettings({ muted: !e.target.checked });
     });
 
+    panelEl.querySelector('[data-role="humanDelay"]').addEventListener("change", (e) => {
+      saveSettings({ humanDelay: e.target.checked });
+    });
+
     panelEl.querySelector('[data-role="maxDuration"]').addEventListener("change", (e) => {
       saveSettings({ maxDurationSec: Number(e.target.value) });
+    });
+
+    panelEl.querySelector('[data-role="stats"]').addEventListener("click", () => {
+      stats = { watched: 0, skipAds: 0, skipLong: 0 };
+      setLastAction("Stats reset");
+      renderPanel();
     });
 
     return panelEl;
@@ -365,34 +396,66 @@
     const enabledInput = panel.querySelector('[data-role="enabled"]');
     const skipAdsInput = panel.querySelector('[data-role="skipAds"]');
     const soundInput = panel.querySelector('[data-role="sound"]');
+    const humanDelayInput = panel.querySelector('[data-role="humanDelay"]');
     const maxDurationInput = panel.querySelector('[data-role="maxDuration"]');
     const enabledLabel = panel.querySelector('[data-role="enabled-label"]');
     const soundLabel = panel.querySelector('[data-role="sound-label"]');
     const status = panel.querySelector('[data-role="status"]');
+    const action = panel.querySelector('[data-role="action"]');
+    const statsEl = panel.querySelector('[data-role="stats"]');
     const durationHint = panel.querySelector('[data-role="duration-hint"]');
     const toggleBtn = panel.querySelector('[data-action="toggle"]');
 
     enabledInput.checked = settings.enabled;
     skipAdsInput.checked = settings.skipAds;
     soundInput.checked = !settings.muted;
+    if (humanDelayInput) humanDelayInput.checked = settings.humanDelay;
     maxDurationInput.value = String(settings.maxDurationSec);
     enabledLabel.textContent = settings.enabled ? "On" : "Off";
     soundLabel.textContent = settings.muted ? "Sound off" : "Sound on";
     durationHint.textContent = `Skip reels that are ${settings.maxDurationSec}s or longer.`;
     status.textContent = settings.enabled
-      ? "Auto is running on Reels."
+      ? "Auto is running on Reels/Search."
       : "Auto is off. You can watch manually.";
+    if (action) action.textContent = `Last: ${lastAction}`;
+    if (statsEl) {
+      statsEl.textContent = `Stats: ${stats.watched} watched · ${stats.skipAds} ads · ${stats.skipLong} long`;
+      statsEl.title = "Click to reset session stats";
+    }
     toggleBtn.textContent = panelCollapsed ? "+" : "–";
+  }
+
+  function setLastAction(message) {
+    lastAction = message;
+    if (panelEl?.isConnected) {
+      const action = panelEl.querySelector('[data-role="action"]');
+      if (action) action.textContent = `Last: ${lastAction}`;
+      const statsEl = panelEl.querySelector('[data-role="stats"]');
+      if (statsEl) {
+        statsEl.textContent = `Stats: ${stats.watched} watched · ${stats.skipAds} ads · ${stats.skipLong} long`;
+      }
+    }
+  }
+
+  function recordStats(reason) {
+    const text = String(reason || "");
+    if (text.includes("SKIP sponsored")) stats.skipAds += 1;
+    else if (text.includes("SKIP long")) stats.skipLong += 1;
+  }
+
+  function randomDelayMs() {
+    if (!settings.humanDelay) return 0;
+    return 350 + Math.floor(Math.random() * 950);
   }
 
   function watchSpaNavigation() {
     const syncRoute = () => {
       if (location.href === lastHref) return;
-      const wasReels = /\/reels?(\/|$)/i.test(new URL(lastHref).pathname);
+      const wasReels = /\/(reels?|search)(\/|$)/i.test(new URL(lastHref).pathname);
       const nowReels = isReelsPage();
       lastHref = location.href;
 
-      // Chỉ reset ẩn khi mới vào lại trang Reels
+      // Reset hidden state when entering a supported page again
       if (panelEl && !wasReels && nowReels) {
         panelEl.dataset.userHidden = "0";
       }
@@ -404,13 +467,46 @@
   }
 
   function getActiveVideo() {
-    const videos = [...document.querySelectorAll("video")];
+    const videos = [...document.querySelectorAll("video")].filter((v) => {
+      const rect = v.getBoundingClientRect();
+      return rect.width > 80 && rect.height > 80;
+    });
 
-    let playing = videos.find((v) => !v.paused && v.readyState >= 2);
-
+    const playing = videos.find((v) => !v.paused && v.readyState >= 2);
     if (playing) return playing;
 
-    return videos.sort((a, b) => b.currentTime - a.currentTime)[0] || null;
+    // Prefer the video closest to viewport center
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    return (
+      videos
+        .map((v) => {
+          const r = v.getBoundingClientRect();
+          const dx = r.left + r.width / 2 - cx;
+          const dy = r.top + r.height / 2 - cy;
+          return { v, d: dx * dx + dy * dy };
+        })
+        .sort((a, b) => a.d - b.d)[0]?.v || null
+    );
+  }
+
+  function getReelContext(video) {
+    if (!video) return null;
+
+    let node = video.parentElement;
+    let best = video.parentElement;
+
+    for (let i = 0; i < 8 && node; i += 1) {
+      const textLen = (node.innerText || "").length;
+      if (textLen > 20 && textLen < 4000) {
+        best = node;
+      }
+      // Stop before climbing into huge page roots
+      if (textLen > 8000) break;
+      node = node.parentElement;
+    }
+
+    return best;
   }
 
   const SPONSORED_MARKERS = [
@@ -421,31 +517,73 @@
     "Bài viết được tài trợ",
     "Hợp tác trả phí",
     "Đối tác trả phí",
-    "Được đề xuất bởi",
     // English
     "Sponsored",
     "Advertisement",
     "Paid partnership",
     "Paid partnership with",
     "Promoted",
-    "Suggested for you",
     "Ad ·",
-    "Ad",
     "Sponsored ·",
   ];
 
-  function isSponsored() {
-    const text = document.body.innerText || "";
+  function textLooksSponsored(text) {
+    if (!text) return false;
     return SPONSORED_MARKERS.some((marker) => text.includes(marker));
   }
 
-  function isTooLong(video) {
-    const duration = video.duration;
-    return (
-      Number.isFinite(duration) &&
-      duration > 0 &&
-      duration >= settings.maxDurationSec
+  function isSponsored(video) {
+    const context = getReelContext(video);
+    if (!context) return false;
+
+    // Prefer short nearby labels over whole page text
+    const labelNodes = context.querySelectorAll(
+      '[aria-label], [aria-description], span, div, a'
     );
+
+    for (const el of labelNodes) {
+      const aria = `${el.getAttribute("aria-label") || ""} ${el.getAttribute("aria-description") || ""}`;
+      if (textLooksSponsored(aria)) return true;
+
+      // Only check short visible text snippets near the reel
+      const t = (el.textContent || "").trim();
+      if (t && t.length <= 80 && textLooksSponsored(t)) return true;
+    }
+
+    const localText = (context.innerText || "").slice(0, 2500);
+    return textLooksSponsored(localText);
+  }
+
+  function isDurationReady(video) {
+    const duration = video.duration;
+    return Number.isFinite(duration) && duration > 0;
+  }
+
+  function waitForDuration(video) {
+    if (isDurationReady(video)) {
+      durationWait = null;
+      return true;
+    }
+
+    const now = Date.now();
+    if (!durationWait || durationWait.video !== video) {
+      durationWait = { video, since: now };
+      setLastAction("Waiting for duration...");
+      return false;
+    }
+
+    // Give metadata time to load; don't skip-by-length yet
+    if (now - durationWait.since > 8000) {
+      setLastAction("Duration unavailable");
+    } else {
+      setLastAction("Waiting for duration...");
+    }
+    return false;
+  }
+
+  function isTooLong(video) {
+    if (!isDurationReady(video)) return false;
+    return video.duration >= settings.maxDurationSec;
   }
 
   async function ensurePlaying(video) {
@@ -460,41 +598,135 @@
     }
   }
 
-  function nextReel() {
+  function clickNextButton() {
+    const selectors = [
+      '[aria-label="Thẻ tiếp theo"]',
+      '[aria-label="Next Card"]',
+      '[aria-label="Next reel"]',
+      '[aria-label="Next"]',
+      '[aria-label*="Next" i]',
+      '[aria-label*="tiếp theo" i]',
+    ];
+
+    for (const selector of selectors) {
+      const btn = document.querySelector(selector);
+      if (!btn) continue;
+
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      return true;
+    }
+
+    return false;
+  }
+
+  function fallbackNextByKeyboard() {
+    const target = document.activeElement || document.body;
+    const opts = { key: "ArrowDown", code: "ArrowDown", keyCode: 40, which: 40, bubbles: true, cancelable: true };
+    target.dispatchEvent(new KeyboardEvent("keydown", opts));
+    window.dispatchEvent(new KeyboardEvent("keydown", opts));
+    target.dispatchEvent(new KeyboardEvent("keyup", opts));
+  }
+
+  function fallbackNextByWheel() {
+    const video = getActiveVideo();
+    const target = video || document.body;
+    const opts = { deltaY: 900, bubbles: true, cancelable: true };
+    target.dispatchEvent(new WheelEvent("wheel", opts));
+    window.dispatchEvent(new WheelEvent("wheel", opts));
+  }
+
+  function nextReel(reason = "NEXT") {
     if (isMoving) return;
 
     isMoving = true;
+    stuckTracker = null;
+    durationWait = null;
+    recordStats(reason);
 
-    console.log("NEXT");
-
-    const btn =
-      document.querySelector('[aria-label="Thẻ tiếp theo"]') ||
-      document.querySelector('[aria-label="Next Card"]') ||
-      document.querySelector('[aria-label="Next reel"]');
-
-    if (btn) {
-      btn.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-        })
-      );
-
-      btn.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-        })
-      );
-
-      btn.dispatchEvent(
-        new MouseEvent("click", {
-          bubbles: true,
-        })
-      );
-    }
+    const delay = randomDelayMs();
+    const label = delay > 0 ? `${reason} · wait ${delay}ms` : reason;
+    setLastAction(label);
+    console.log("[FB Reels]", label);
 
     setTimeout(() => {
-      isMoving = false;
-    }, 1200);
+      if (!settings.enabled) {
+        isMoving = false;
+        return;
+      }
+
+      if (!clickNextButton()) {
+        fallbackNextByKeyboard();
+        fallbackNextByWheel();
+        window.scrollBy(0, Math.max(window.innerHeight * 0.9, 600));
+      }
+
+      setTimeout(() => {
+        isMoving = false;
+      }, 1400);
+    }, delay);
+  }
+
+  function handleStuckVideo(video) {
+    const now = Date.now();
+    const t = video.currentTime;
+
+    if (
+      !stuckTracker ||
+      stuckTracker.video !== video ||
+      Math.abs(stuckTracker.time - t) > 0.15
+    ) {
+      stuckTracker = { video, time: t, since: now, forcedPlay: false };
+      return false;
+    }
+
+    const stuckFor = now - stuckTracker.since;
+    if (stuckFor < 2500) return false;
+
+    // First try force play once
+    if (!stuckTracker.forcedPlay) {
+      stuckTracker.forcedPlay = true;
+      setLastAction("STUCK → force play");
+      console.log("[FB Reels] STUCK → force play");
+      video.play().catch(() => {});
+      stuckTracker.since = now;
+      return false;
+    }
+
+    // Still stuck after force play → skip
+    if (stuckFor >= 4500) {
+      nextReel("NEXT by stuck");
+      return true;
+    }
+
+    return false;
+  }
+
+  function isEditableTarget(target) {
+    if (!(target instanceof Element)) return false;
+    const tag = target.tagName;
+    return (
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      target.isContentEditable
+    );
+  }
+
+  function bindHotkeys() {
+    window.addEventListener("keydown", (event) => {
+      if (!isExtensionContextValid()) return;
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.code !== "KeyR" && event.key.toLowerCase() !== "r") return;
+      if (isEditableTarget(event.target)) return;
+      if (!isReelsPage()) return;
+
+      event.preventDefault();
+      const enabled = !settings.enabled;
+      setLastAction(enabled ? "Hotkey: Auto ON" : "Hotkey: Auto OFF");
+      saveSettings({ enabled });
+    });
   }
 
   setInterval(async () => {
@@ -508,33 +740,31 @@
 
     await ensurePlaying(video);
 
-    if (settings.skipAds && isSponsored()) {
-      console.log("[FB Reels] SKIP sponsored");
-      nextReel();
+    if (handleStuckVideo(video)) return;
+
+    if (settings.skipAds && isSponsored(video)) {
+      nextReel("SKIP sponsored");
+      return;
+    }
+
+    if (!waitForDuration(video)) {
       return;
     }
 
     if (isTooLong(video)) {
-      console.log(
-        "[FB Reels] SKIP long video",
-        video.duration.toFixed(1) + "s",
-        ">=",
-        settings.maxDurationSec + "s"
-      );
-      nextReel();
+      nextReel(`SKIP long ${video.duration.toFixed(1)}s`);
       return;
     }
 
     if (!watched.has(video)) {
       watched.add(video);
+      stats.watched += 1;
+      setLastAction("Watching");
 
       video.addEventListener("ended", () => {
         if (!isExtensionContextValid() || !settings.enabled) return;
 
-        console.log("ENDED");
-
-        nextReel();
-
+        nextReel("ENDED");
         watched.delete(video);
       });
     }
@@ -544,9 +774,11 @@
     document.addEventListener("DOMContentLoaded", () => {
       renderPanel();
       watchSpaNavigation();
+      bindHotkeys();
     });
   } else {
     renderPanel();
     watchSpaNavigation();
+    bindHotkeys();
   }
 })();

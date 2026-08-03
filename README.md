@@ -9,9 +9,12 @@ The extension runs on Facebook pages, keeps the active Reel playing, skips spons
 - Automatically plays the active Facebook Reel.
 - Moves to the next Reel when the current video ends.
 - Skips videos that are 1 minute or longer.
-- Attempts to skip sponsored or advertising content.
+- Attempts to skip sponsored or advertising content near the active Reel.
+- Extension toolbar icons.
+- Session stats: watched / skipped ads / skipped long videos.
+- Optional human-like random delay before next.
 - Quick ON/OFF toggle from the extension popup or the on-page Reels panel.
-- On-page settings panel appears automatically when you open Facebook Reels.
+- On-page settings panel appears automatically on Facebook Reels and Search.
 - Popup settings for skip ads and max video duration.
 - Uses a click-based next action.
 - Requires no build step or external dependencies.
@@ -23,6 +26,7 @@ The extension runs on Facebook pages, keeps the active Reel playing, skips spons
 ├── manifest.json   # Chrome extension manifest
 ├── background.js   # Inject/sync into open Facebook tabs
 ├── content.js      # Facebook Reels automation script
+├── icons/          # Extension toolbar icons
 ├── overlay.css     # On-page Reels settings panel styles
 ├── popup.html      # ON/OFF popup UI
 ├── popup.css       # Popup styles

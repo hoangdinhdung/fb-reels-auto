@@ -79,9 +79,24 @@
 }
 
 #fb-reels-auto-panel .fra-status {
-  margin: 0 0 12px;
+  margin: 0 0 6px;
   font-size: 12px;
   color: #9ca3af;
+}
+
+#fb-reels-auto-panel .fra-action {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #86efac;
+  word-break: break-word;
+}
+
+#fb-reels-auto-panel .fra-stats {
+  margin: 0 0 12px;
+  font-size: 11px;
+  color: #93c5fd;
+  cursor: pointer;
 }
 
 #fb-reels-auto-panel .fra-row {
