@@ -527,27 +527,31 @@
   }
 
   function getActiveVideo() {
-    const videos = [...document.querySelectorAll("video")].filter((v) => {
+    // Read each rect once (forces layout at most once per video per call)
+    const videos = [];
+    for (const v of document.querySelectorAll("video")) {
       const rect = v.getBoundingClientRect();
-      return rect.width > 80 && rect.height > 80;
-    });
+      if (rect.width > 80 && rect.height > 80) videos.push({ v, rect });
+    }
 
-    const playing = videos.find((v) => !v.paused && v.readyState >= 2);
-    if (playing) return playing;
+    const playing = videos.find(({ v }) => !v.paused && v.readyState >= 2);
+    if (playing) return playing.v;
 
     // Prefer the video closest to viewport center
     const cx = window.innerWidth / 2;
     const cy = window.innerHeight / 2;
-    return (
-      videos
-        .map((v) => {
-          const r = v.getBoundingClientRect();
-          const dx = r.left + r.width / 2 - cx;
-          const dy = r.top + r.height / 2 - cy;
-          return { v, d: dx * dx + dy * dy };
-        })
-        .sort((a, b) => a.d - b.d)[0]?.v || null
-    );
+    let best = null;
+    let bestDist = Infinity;
+    for (const { v, rect } of videos) {
+      const dx = rect.left + rect.width / 2 - cx;
+      const dy = rect.top + rect.height / 2 - cy;
+      const d = dx * dx + dy * dy;
+      if (d < bestDist) {
+        bestDist = d;
+        best = v;
+      }
+    }
+    return best;
   }
 
   function getReelContext(video) {
@@ -592,7 +596,30 @@
     return SPONSORED_MARKERS.some((marker) => text.includes(marker));
   }
 
+  // Sponsored label scan walks the reel subtree and reads innerText (forces
+  // layout). Cache the verdict per reel and only re-scan for a short window
+  // while Facebook is still rendering the label.
+  const SPONSORED_RECHECKS = 4;
+  const sponsoredCache = new WeakMap();
+
   function isSponsored(video) {
+    const key = getReelKey(video);
+    const cached = sponsoredCache.get(video);
+    if (cached && cached.key === key) {
+      if (cached.result || cached.checks >= SPONSORED_RECHECKS) {
+        return cached.result;
+      }
+      cached.checks += 1;
+      cached.result = scanSponsored(video);
+      return cached.result;
+    }
+
+    const result = scanSponsored(video);
+    sponsoredCache.set(video, { key, checks: 1, result });
+    return result;
+  }
+
+  function scanSponsored(video) {
     const context = getReelContext(video);
     if (!context) return false;
 
@@ -789,7 +816,10 @@
     });
   }
 
-  setInterval(async () => {
+  const TICK_MS = 500;
+
+  async function tick() {
+    if (document.hidden) return;
     if (!isExtensionContextValid()) return;
     if (!settings.enabled) return;
     if (!isReelsPage()) return;
@@ -828,7 +858,18 @@
     }
 
     markWatchedOnce(video);
-  }, 500);
+  }
+
+  // Self-scheduling loop: ticks never overlap even if one awaits play().
+  async function tickLoop() {
+    try {
+      await tick();
+    } catch (error) {
+      console.warn("[FB Reels] tick error", error);
+    }
+    setTimeout(tickLoop, TICK_MS);
+  }
+  setTimeout(tickLoop, TICK_MS);
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => {
